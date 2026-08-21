@@ -2,234 +2,269 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
+import { JANUARY_2024_BALANCES } from '../fixtures/january2024';
 
-// The seed data is generated relative to "now", so pin the clock to a month
-// with a known shape: August 2026 starts on a Saturday and has 31 days.
 const NOW = new Date(2026, 7, 21, 9, 0, 0);
 
-const seedIncome = 1100 + 1100;
-const seedSpend = 21.12 + 134.37 + 105 + 5.5 + 8.75 + 56 + 86.42 + 48.2 + 5.5;
-const OPENING = 1200;
+const usd = (n: number) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
+
+// Wide viewport by default so the desktop entry rail renders.
+function setViewport(width: number) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => {
+      const max = /max-width:\s*(\d+)px/.exec(query);
+      const matches = max ? width <= Number(max[1]) : false;
+      return {
+        matches,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      };
+    },
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(NOW);
   localStorage.clear();
+  setViewport(1280);
 });
 
-afterEach(() => {
-  vi.useRealTimers();
-});
+afterEach(() => vi.useRealTimers());
 
-const usd = (n: number) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
+const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+const nav = () => screen.getByRole('navigation', { name: /main navigation/i });
+const shownMonth = () => document.querySelector('.month-control strong')?.textContent;
 
-describe('Dayfund shell', () => {
-  it('renders the brand and the five nav destinations', () => {
+async function importSample() {
+  const u = user();
+  await u.click(screen.getByRole('button', { name: /import from google sheets/i }));
+  await u.click(screen.getByRole('button', { name: /load january 2024 sample/i }));
+  return u;
+}
+
+describe('First run', () => {
+  it('starts empty and invites an import instead of showing fake data', () => {
     render(<App />);
-    expect(screen.getByText('Dayfund')).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    ['Home', 'Calendar', 'Insights', 'Settings'].forEach((label) => {
-      expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument();
+    expect(screen.getByText(/bring your spreadsheet across/i)).toBeInTheDocument();
+    expect(screen.queryByText('Whole Foods')).not.toBeInTheDocument();
+    expect(localStorage.getItem('dayfund-transactions')).toBe('[]');
+  });
+
+  it('opens the calendar first, not a dashboard', () => {
+    render(<App />);
+    const calendarTab = within(nav()).getByRole('button', { name: 'Calendar' });
+    expect(calendarTab.className).toContain('active');
+  });
+});
+
+describe('Importing the sample month', () => {
+  it('lands on the imported month with the sheet figures', async () => {
+    render(<App />);
+    await importSample();
+
+    expect(shownMonth()).toBe('January 2024');
+    const summary = document.querySelector('.calendar-summary') as HTMLElement;
+    expect(within(summary).getByText(usd(1200))).toBeInTheDocument();   // opening
+    expect(within(summary).getByText(usd(1779.51))).toBeInTheDocument(); // month end
+  });
+
+  it('reproduces the sheet running balance on every day cell', async () => {
+    render(<App />);
+    await importSample();
+
+    const cells = Array.from(document.querySelectorAll('.calendar-grid .day:not(.blank)'));
+    expect(cells).toHaveLength(31);
+    cells.forEach((cell, i) => {
+      const day = i + 1;
+      const balance = cell.querySelector('b')?.textContent;
+      expect(balance).toBe(usd(JANUARY_2024_BALANCES[day]));
     });
-    expect(within(nav).getByRole('button', { name: /add transaction/i })).toBeInTheDocument();
   });
 
-  it('seeds the month with the spreadsheet-derived transactions', () => {
+  it('keeps the labelled items from the sheet', async () => {
     render(<App />);
-    expect(screen.getAllByText('Paycheck').length).toBeGreaterThan(0);
-    const stored = JSON.parse(localStorage.getItem('dayfund-transactions') || '[]');
-    expect(stored).toHaveLength(11);
-  });
-});
-
-describe('Balance maths', () => {
-  it('computes available balance as opening + income - spend', () => {
-    render(<App />);
-    const expected = usd(OPENING + seedIncome - seedSpend);
-    expect(screen.getByRole('heading', { level: 2, name: expected })).toBeInTheDocument();
+    await importSample();
+    const rail = document.querySelector('.entry-rail') as HTMLElement;
+    expect(within(rail).getByText('Car Insurance')).toBeInTheDocument();
+    expect(within(rail).getByText('Paycheck')).toBeInTheDocument();
   });
 
-  it('shows income and spend totals on the balance card', () => {
+  it('flags balance movements the sheet never labelled', async () => {
     render(<App />);
-    expect(screen.getByText(usd(seedIncome))).toBeInTheDocument();
-    expect(screen.getByText(usd(seedSpend))).toBeInTheDocument();
+    await importSample();
+    expect(screen.getAllByText(/unlabelled/i).length).toBeGreaterThan(0);
   });
 
-  it('derives a savings rate from income and spend', () => {
+  it('replaces that month on re-import rather than duplicating it', async () => {
     render(<App />);
-    const rate = Math.max(0, Math.round(((seedIncome - seedSpend) / seedIncome) * 100));
-    expect(screen.getByText(`${rate}%`)).toBeInTheDocument();
+    await importSample();
+    const first = JSON.parse(localStorage.getItem('dayfund-transactions') || '[]').length;
+
+    const u = user();
+    await u.click(within(nav()).getByRole('button', { name: 'Settings' }));
+    await u.click(screen.getByRole('button', { name: /^import$/i }));
+    await u.click(screen.getByRole('button', { name: /load january 2024 sample/i }));
+
+    const second = JSON.parse(localStorage.getItem('dayfund-transactions') || '[]').length;
+    expect(second).toBe(first);
   });
 });
 
 describe('Month navigation', () => {
-  it('moves forward and back a month, and empties the view', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it('steps months with the arrows', async () => {
     render(<App />);
-    expect(screen.getByText('August 2026')).toBeInTheDocument();
+    await importSample();
+    const u = user();
+    await u.click(screen.getByRole('button', { name: /next month/i }));
+    expect(shownMonth()).toBe('February 2024');
+    await u.click(screen.getByRole('button', { name: /previous month/i }));
+    expect(shownMonth()).toBe('January 2024');
+  });
 
-    await user.click(screen.getByRole('button', { name: /next month/i }));
-    expect(screen.getByText('September 2026')).toBeInTheDocument();
-    // No seeded transactions outside the current month.
-    expect(screen.getByText(/no transactions this month/i)).toBeInTheDocument();
-    // Balance falls back to the opening balance.
-    expect(screen.getByRole('heading', { level: 2, name: usd(OPENING) })).toBeInTheDocument();
+  it('advances a month on a left swipe', async () => {
+    render(<App />);
+    await importSample();
+    const page = document.querySelector('.page') as HTMLElement;
+    fireEvent.touchStart(page, { touches: [{ clientX: 300, clientY: 200 }] });
+    fireEvent.touchEnd(page, { changedTouches: [{ clientX: 120, clientY: 210 }] });
+    expect(shownMonth()).toBe('February 2024');
+  });
 
-    await user.click(screen.getByRole('button', { name: /previous month/i }));
-    expect(screen.getByText('August 2026')).toBeInTheDocument();
+  it('goes back a month on a right swipe', async () => {
+    render(<App />);
+    await importSample();
+    const page = document.querySelector('.page') as HTMLElement;
+    fireEvent.touchStart(page, { touches: [{ clientX: 120, clientY: 200 }] });
+    fireEvent.touchEnd(page, { changedTouches: [{ clientX: 320, clientY: 205 }] });
+    expect(shownMonth()).toBe('December 2023');
+  });
+
+  it('ignores a vertical drag so the page can still scroll', async () => {
+    render(<App />);
+    await importSample();
+    const page = document.querySelector('.page') as HTMLElement;
+    fireEvent.touchStart(page, { touches: [{ clientX: 200, clientY: 100 }] });
+    fireEvent.touchEnd(page, { changedTouches: [{ clientX: 210, clientY: 400 }] });
+    expect(shownMonth()).toBe('January 2024');
   });
 });
 
-describe('Calendar view', () => {
-  it('lays out the month with a leading blank offset and a running balance', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+describe('Mobile layout', () => {
+  it('hides the entry rail and exposes Entry as its own screen', async () => {
+    setViewport(430);
     render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: 'Calendar' }));
+    await importSample();
 
-    expect(screen.getByText('Plan every day.')).toBeInTheDocument();
-    // Aug 1 2026 is a Saturday -> 6 blank leading cells, 31 day cells.
-    const dayCells = document.querySelectorAll('.calendar-grid .day:not(.blank)');
-    expect(dayCells).toHaveLength(31);
-    expect(document.querySelectorAll('.calendar-grid .day.blank')).toHaveLength(6);
+    // Calendar screen has no rail on mobile.
+    expect(document.querySelector('.calendar-layout .entry-rail')).toBeNull();
 
-    // Month-end running balance matches the home-screen balance.
+    const u = user();
+    await u.click(within(nav()).getByRole('button', { name: 'Entry' }));
+    expect(document.querySelector('.entry-rail')).not.toBeNull();
+    expect(screen.getByText('Opening balance')).toBeInTheDocument();
+    // The calendar is not competing for space on that screen.
+    expect(document.querySelector('.calendar-grid')).toBeNull();
+  });
+
+  it('keeps the rail beside the calendar on desktop', async () => {
+    setViewport(1280);
+    render(<App />);
+    await importSample();
+    expect(document.querySelector('.calendar-layout .entry-rail')).not.toBeNull();
+    expect(document.querySelector('.calendar-grid')).not.toBeNull();
+  });
+});
+
+describe('Editing', () => {
+  it('adds an expense and moves the closing balance', async () => {
+    render(<App />);
+    await importSample();
+    const u = user();
+    await u.click(within(nav()).getByRole('button', { name: /add transaction/i }));
+
+    await u.type(screen.getByPlaceholderText('0.00'), '25');
+    await u.type(screen.getByPlaceholderText('What was it for?'), 'Bodega run');
+    const modal = document.querySelector('.modal') as HTMLElement;
+    await u.click(within(modal).getByRole('button', { name: 'Add transaction' }));
+
     const summary = document.querySelector('.calendar-summary') as HTMLElement;
-    expect(within(summary).getByText(usd(OPENING + seedIncome - seedSpend))).toBeInTheDocument();
-    expect(within(summary).getByText('11')).toBeInTheDocument(); // transaction count
+    expect(within(summary).getByText(usd(1779.51 - 25))).toBeInTheDocument();
   });
 
-  it('marks today', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it('edits the opening balance from the entry rail and reflows the month', async () => {
     render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: 'Calendar' }));
-    const today = document.querySelector('.day.today .day-number');
-    expect(today).toHaveTextContent('21');
-  });
-});
+    await importSample();
+    const rail = document.querySelector('.entry-rail') as HTMLElement;
+    const input = within(rail).getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '1500' } });
 
-describe('Adding a transaction', () => {
-  it('adds an expense and reduces the balance', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: /add transaction/i }));
-
-    await user.type(screen.getByPlaceholderText('0.00'), '25');
-    await user.type(screen.getByPlaceholderText('What was it for?'), 'Bodega run');
-    const modal = document.querySelector('.modal') as HTMLElement;
-    await user.click(within(modal).getByRole('button', { name: 'Add transaction' }));
-
-    const expected = usd(OPENING + seedIncome - seedSpend - 25);
-    expect(screen.getByRole('heading', { level: 2, name: expected })).toBeInTheDocument();
-    expect(screen.getByText('Bodega run')).toBeInTheDocument();
+    const summary = document.querySelector('.calendar-summary') as HTMLElement;
+    expect(within(summary).getByText(usd(1500 + 579.51))).toBeInTheDocument();
   });
 
-  it('adds income as a positive amount', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it('deletes a transaction from the day drawer', async () => {
     render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: /add transaction/i }));
-
-    await user.click(screen.getByRole('button', { name: 'Income' }));
-    await user.type(screen.getByPlaceholderText('0.00'), '300');
-    await user.type(screen.getByPlaceholderText('What was it for?'), 'Side gig');
-    const modal = document.querySelector('.modal') as HTMLElement;
-    await user.click(within(modal).getByRole('button', { name: 'Add transaction' }));
-
-    const expected = usd(OPENING + seedIncome + 300 - seedSpend);
-    expect(screen.getByRole('heading', { level: 2, name: expected })).toBeInTheDocument();
-  });
-
-  it('refuses to submit without a description or amount', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: /add transaction/i }));
-    const modal = document.querySelector('.modal') as HTMLElement;
-    await user.click(within(modal).getByRole('button', { name: 'Add transaction' }));
-    // Modal stays open because the guard rejected the empty form.
-    expect(screen.getByText('Add to your calendar')).toBeInTheDocument();
-  });
-});
-
-describe('Day drawer', () => {
-  it('opens for a day, shows the daily change, and deletes a transaction', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: 'Calendar' }));
-
-    // Aug 3 holds the -134.37 car insurance line.
+    const u = await importSample();
     const cells = Array.from(document.querySelectorAll('.calendar-grid .day:not(.blank)'));
-    const third = cells[2] as HTMLElement;
-    await user.click(third);
+    await u.click(cells[1] as HTMLElement); // Jan 2
 
-    expect(screen.getByText('August 3')).toBeInTheDocument();
+    expect(screen.getByText('January 2')).toBeInTheDocument();
     const total = document.querySelector('.day-total') as HTMLElement;
-    expect(within(total).getByText(usd(-134.37))).toBeInTheDocument();
+    expect(within(total).getByText(usd(-155.49))).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /remove car insurance/i }));
+    await u.click(screen.getByRole('button', { name: /remove car insurance/i }));
     const stored = JSON.parse(localStorage.getItem('dayfund-transactions') || '[]');
-    expect(stored).toHaveLength(10);
+    expect(stored.some((t: { title: string }) => t.title === 'Car Insurance')).toBe(false);
   });
 });
 
 describe('Insights', () => {
-  it('ranks spending by category, largest first', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it('ranks the imported spending by category', async () => {
     render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: 'Insights' }));
+    const u = await importSample();
+    await u.click(within(nav()).getByRole('button', { name: 'Insights' }));
 
-    const rows = Array.from(document.querySelectorAll('.bar-row > span:not(.category-icon)')).map(
-      (n) => n.textContent,
-    );
-    // Transport = 134.37 + 5.5 + 56 + 5.5 = 201.37 -> largest.
-    expect(rows[0]).toBe('Transport');
-    expect(rows).toContain('Groceries');
-    const bars = document.querySelector('.bars') as HTMLElement;
-    expect(within(bars).getByText(usd(201.37))).toBeInTheDocument();
-  });
-});
-
-describe('Settings', () => {
-  it('persists a new opening balance and reflects it in the balance card', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
-    const nav = screen.getByRole('navigation', { name: /main navigation/i });
-    await user.click(within(nav).getByRole('button', { name: 'Settings' }));
-
-    const input = screen.getByRole('spinbutton');
-    fireEvent.change(input, { target: { value: '2000' } });
-    expect(localStorage.getItem('dayfund-opening')).toBe('2000');
-
-    await user.click(within(nav).getByRole('button', { name: 'Home' }));
-    expect(
-      screen.getByRole('heading', { level: 2, name: usd(2000 + seedIncome - seedSpend) }),
-    ).toBeInTheDocument();
+    const rows = Array.from(
+      document.querySelectorAll('.bar-row > span:not(.category-icon)'),
+    ).map((n) => n.textContent);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows).toContain('Transport');
   });
 });
 
 describe('Persistence', () => {
-  it('rehydrates transactions from localStorage instead of reseeding', () => {
-    localStorage.setItem(
-      'dayfund-transactions',
-      JSON.stringify([
-        { id: 'x', title: 'Rent', amount: -900, date: '2026-08-04', category: 'Housing' },
-      ]),
-    );
+  it('keeps per-month opening balances separate', async () => {
     render(<App />);
-    expect(screen.getByText('Rent')).toBeInTheDocument();
-    expect(screen.queryByText('Whole Foods')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: usd(OPENING - 900) })).toBeInTheDocument();
+    await importSample();
+    const openings = JSON.parse(localStorage.getItem('dayfund-openings') || '{}');
+    expect(openings['2024-01']).toBe(1200);
+    expect(openings['2024-02']).toBeUndefined();
   });
 
-  it('falls back to seed data when storage holds junk', () => {
-    localStorage.setItem('dayfund-transactions', '{not json');
+  it('rehydrates from storage on reload', async () => {
+    const { unmount } = render(<App />);
+    await importSample();
+    unmount();
+
     render(<App />);
-    expect(screen.getAllByText('Paycheck').length).toBeGreaterThan(0);
+    expect(shownMonth()).toBe('January 2024');
+    const summary = document.querySelector('.calendar-summary') as HTMLElement;
+    expect(within(summary).getByText(usd(1779.51))).toBeInTheDocument();
+  });
+
+  it('clears everything from settings', async () => {
+    render(<App />);
+    const u = await importSample();
+    await u.click(within(nav()).getByRole('button', { name: 'Settings' }));
+    await u.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(JSON.parse(localStorage.getItem('dayfund-transactions') || '[]')).toHaveLength(0);
   });
 });

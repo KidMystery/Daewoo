@@ -1,11 +1,12 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { sheetProxy } from './vite-plugins/sheet-proxy';
 import path from 'node:path';
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), sheetProxy()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
