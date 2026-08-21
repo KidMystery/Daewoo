@@ -1,0 +1,81 @@
+diff --git a/index.html b/index.html
+index b765c91..92e8bcd 100644
+--- a/index.html
++++ b/index.html
+@@ -2,9 +2,13 @@
+ <html lang="en">
+   <head>
+     <meta charset="UTF-8" />
+-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>Council Chamber</title>
+-    <script src="https://accounts.google.com/gsi/client" async defer></script>
++    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
++    <meta name="theme-color" content="#176b52" />
++    <meta name="description" content="A calm, calendar-first personal budget." />
++    <link rel="manifest" href="/manifest.webmanifest" />
++    <link rel="icon" href="/dayfund-icon.svg" type="image/svg+xml" />
++    <link rel="apple-touch-icon" href="/dayfund-icon.svg" />
++    <title>Dayfund — Budget calendar</title>
+   </head>
+   <body>
+     <div id="root"></div>
+diff --git a/public/dayfund-icon.svg b/public/dayfund-icon.svg
+new file mode 100644
+index 0000000..0d48a00
+--- /dev/null
++++ b/public/dayfund-icon.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#176b52"/><path d="M128 164c0-31 25-56 56-56h168c18 0 32 14 32 32v40H184c-9 0-16-7-16-16s7-16 16-16h168v-8H184c-13 0-24 11-24 24v184c0 13 11 24 24 24h200V212H184c-31 0-56-21-56-48Z" fill="#fff"/><path d="M312 260h88v64h-88c-18 0-32-14-32-32s14-32 32-32Z" fill="#9de2c7"/><circle cx="316" cy="292" r="9" fill="#176b52"/></svg>
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+new file mode 100644
+index 0000000..452d321
+--- /dev/null
++++ b/public/manifest.webmanifest
+@@ -0,0 +1,13 @@
++{
++  "name": "Dayfund Budget Calendar",
++  "short_name": "Dayfund",
++  "description": "A calm, calendar-first personal budget.",
++  "start_url": "/",
++  "display": "standalone",
++  "background_color": "#f5f7f4",
++  "theme_color": "#176b52",
++  "orientation": "portrait-primary",
++  "icons": [
++    { "src": "/dayfund-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
++  ]
++}
+diff --git a/public/sw.js b/public/sw.js
+new file mode 100644
+index 0000000..8d140f1
+--- /dev/null
++++ b/public/sw.js
+@@ -0,0 +1,4 @@
++const CACHE='dayfund-v1';
++self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(['/','/manifest.webmanifest','/dayfund-icon.svg']))));
++self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
++self.addEventListener('fetch',event=>{if(event.request.method==='GET')event.respondWith(fetch(event.request).then(response=>{const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy));return response;}).catch(()=>caches.match(event.request)));});
+diff --git a/src/main.tsx b/src/main.tsx
+index 2e34fd6..6359f54 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -11,3 +11,7 @@ createRoot(document.getElementById('root')!).render(
+     </ErrorBoundary>
+   </StrictMode>,
+ );
++
++if ('serviceWorker' in navigator && import.meta.env.PROD) {
++  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
++}
+diff --git a/vite.config.ts b/vite.config.ts
+index fc23e76..3f474de 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -12,6 +12,7 @@ export default defineConfig(() => {
+       },
+     },
+     server: {
++      allowedHosts: true as const,
+       // HMR is disabled in AI Studio via DISABLE_HMR env var.
+       // Do not modify—file watching is disabled to prevent flickering during agent edits.
+       hmr: process.env.DISABLE_HMR !== 'true',

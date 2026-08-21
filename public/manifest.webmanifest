@@ -1,0 +1,13 @@
+{
+  "name": "Dayfund Budget Calendar",
+  "short_name": "Dayfund",
+  "description": "A calm, calendar-first personal budget.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f4",
+  "theme_color": "#176b52",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "/dayfund-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
