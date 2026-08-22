@@ -1,0 +1,6 @@
+{
+  "name": "Dayfund",
+  "description": "A calendar-first personal budget that imports months directly from a Google Sheet. Installable as a PWA for Android.",
+  "requestFramePermissions": [],
+  "prompt": ""
+}
