@@ -268,3 +268,25 @@ describe('Persistence', () => {
     expect(JSON.parse(localStorage.getItem('dayfund-transactions') || '[]')).toHaveLength(0);
   });
 });
+
+describe('Daily View and Mandatory Bills', () => {
+  it('switches to daily view and displays day balances and transactions', async () => {
+    render(<App />);
+    const u = await importSample();
+    await u.click(within(nav()).getByRole('button', { name: 'Daily' }));
+
+    expect(screen.getByText('January 1, 2024')).toBeInTheDocument();
+    expect(document.querySelector('.day-strip-scroll')).not.toBeNull();
+    expect(document.querySelector('.daily-summary-grid')).not.toBeNull();
+  });
+
+  it('navigates to Recurring Mandatory Bills view and displays mandatory schedule', async () => {
+    render(<App />);
+    const u = await importSample();
+    await u.click(within(nav()).getByRole('button', { name: 'Insights' }));
+
+    expect(screen.getByText(/Mandatory Bills Schedule/i)).toBeInTheDocument();
+    expect(document.querySelector('.mandatory-bills-table')).not.toBeNull();
+  });
+});
+

@@ -1,6 +1,8 @@
 {
   "name": "Dayfund",
-  "description": "A calendar-first personal budget that imports months directly from a Google Sheet. Installable as a PWA for Android.",
+  "description": "A calendar and daily-view recurring mandatory bill and budget tracker with scheduled charges, paid status toggles, and spreadsheet sync.",
   "requestFramePermissions": [],
-  "prompt": ""
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
